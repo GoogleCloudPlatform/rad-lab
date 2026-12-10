@@ -140,6 +140,10 @@ variable "image_name" {
   description = "Basename for for the compute and container image. {{UIMeta group=3 order=6 }}"
   type        = string
   default     = "silicon-design-ubuntu-2004"
+  validation {
+    condition     = can(regex("^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$", var.image_name))
+    error_message = "image_name must be lowercase alphanumeric or hyphens (1-63 chars, starting with a letter and ending with an alphanumeric character)."
+  }
 }
 
 variable "ip_cidr_range" {
@@ -200,6 +204,10 @@ variable "resource_creator_identity" {
   description = "Terraform Service Account which will be creating the GCP resources. If not set, it will use user credentials spinning up the module. {{UIMeta group=0 order=4 updatesafe }}"
   type        = string
   default     = ""
+  validation {
+    condition     = var.resource_creator_identity == "" || can(regex("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$", var.resource_creator_identity))
+    error_message = "resource_creator_identity must be empty or a valid service account email address."
+  }
 }
 
 variable "set_domain_restricted_sharing_policy" {
@@ -248,4 +256,8 @@ variable "zone" {
   description = "Cloud Zone associated to the AI Notebooks. List - https://cloud.google.com/compute/docs/regions-zones#available. {{UIMeta group=0 order=20 }}"
   type        = string
   default     = "us-east4-c"
+  validation {
+    condition     = can(regex("^[a-z]+-[a-z0-9]+-[a-z0-9]+$", var.zone))
+    error_message = "zone must be a valid GCP zone identifier (for example, us-east4-c)."
+  }
 }

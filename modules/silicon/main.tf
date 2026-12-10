@@ -260,7 +260,13 @@ resource "google_notebooks_instance" "ai_notebook" {
 resource "null_resource" "ai_notebook_provisioning_state" {
   for_each = toset(google_notebooks_instance.ai_notebook[*].name)
   provisioner "local-exec" {
-    command = "while [ \"$(gcloud notebooks instances list ${local.gcloud_impersonate_flag} --location ${var.zone} --project ${local.project.project_id} --verbosity=error --filter 'NAME:${each.value} AND STATE:ACTIVE' --format 'value(STATE)' | wc -l | xargs)\" != 1 ]; do echo \"${each.value} not active yet.\"; done"
+    environment = {
+      IMPERSONATE_SA = var.resource_creator_identity
+      NOTEBOOK_ZONE  = var.zone
+      PROJECT_ID     = local.project.project_id
+      NOTEBOOK_NAME  = each.value
+    }
+    command = "while [ \"$(gcloud $${IMPERSONATE_SA:+\"--impersonate-service-account=$IMPERSONATE_SA\"} notebooks instances list --location \"$NOTEBOOK_ZONE\" --project \"$PROJECT_ID\" --verbosity=error --filter \"NAME:$NOTEBOOK_NAME AND STATE:ACTIVE\" --format 'value(STATE)' | wc -l | xargs)\" != 1 ]; do echo \"$NOTEBOOK_NAME not active yet.\"; done"
   }
 
   depends_on = [google_notebooks_instance.ai_notebook]
@@ -300,7 +306,18 @@ resource "null_resource" "build_and_push_image" {
 
   provisioner "local-exec" {
     working_dir = path.module
-    command     = "gcloud ${local.gcloud_impersonate_flag} --project=${local.project.project_id} builds submit . --config ${path.module}/scripts/build/cloudbuild.yaml --substitutions \"_ZONE=${var.zone},_COMPUTE_IMAGE=${var.image_name},_CONTAINER_IMAGE=${google_artifact_registry_repository.containers_repo.location}-docker.pkg.dev/${local.project.project_id}/${google_artifact_registry_repository.containers_repo.repository_id}/${var.image_name},_NOTEBOOKS_BUCKET=${google_storage_bucket.notebooks_bucket.name},_COMPUTE_NETWORK=${local.network.id},_COMPUTE_SUBNET=${local.subnet.id},_CLOUD_BUILD_SA=${google_service_account.sa_image_builder_identity.email}\""
+    environment = {
+      IMPERSONATE_SA   = var.resource_creator_identity
+      PROJECT_ID       = local.project.project_id
+      ZONE             = var.zone
+      IMAGE_NAME       = var.image_name
+      CONTAINER_IMAGE  = "${google_artifact_registry_repository.containers_repo.location}-docker.pkg.dev/${local.project.project_id}/${google_artifact_registry_repository.containers_repo.repository_id}/${var.image_name}"
+      NOTEBOOKS_BUCKET = google_storage_bucket.notebooks_bucket.name
+      COMPUTE_NETWORK  = local.network.id
+      COMPUTE_SUBNET   = local.subnet.id
+      CLOUD_BUILD_SA   = google_service_account.sa_image_builder_identity.email
+    }
+    command = "gcloud $${IMPERSONATE_SA:+\"--impersonate-service-account=$IMPERSONATE_SA\"} --project=\"$PROJECT_ID\" builds submit . --config scripts/build/cloudbuild.yaml --substitutions \"_ZONE=$ZONE,_COMPUTE_IMAGE=$IMAGE_NAME,_CONTAINER_IMAGE=$CONTAINER_IMAGE,_NOTEBOOKS_BUCKET=$NOTEBOOKS_BUCKET,_COMPUTE_NETWORK=$COMPUTE_NETWORK,_COMPUTE_SUBNET=$COMPUTE_SUBNET,_CLOUD_BUILD_SA=$CLOUD_BUILD_SA\""
   }
 
   depends_on = [
