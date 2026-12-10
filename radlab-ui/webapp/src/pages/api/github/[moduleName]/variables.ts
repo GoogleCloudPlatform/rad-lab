@@ -1,4 +1,8 @@
-import { getGitHubVariables, getSecretKeyValue } from "@/utils/api"
+import {
+  getGitHubVariables,
+  getSecretKeyValue,
+  isValidModuleName,
+} from "@/utils/api"
 import { envOrFail } from "@/utils/env"
 import { withAuth } from "@/utils/middleware"
 import { AuthedNextApiHandler } from "@/utils/types"
@@ -22,10 +26,12 @@ const getVariablesFromGitHub = async (
 const handler = async (req: AuthedNextApiHandler, res: NextApiResponse) => {
   try {
     const { moduleName } = req.query
-    if (typeof moduleName !== "string")
-      throw new Error("Module name must be a string")
+    if (typeof moduleName !== "string" || !isValidModuleName(moduleName)) {
+      return res.status(400).json({ message: "Invalid module name" })
+    }
     if (req.method === "GET")
       return getVariablesFromGitHub(req, res, moduleName)
+    return res.status(405).json({ message: "Method Not Allowed" })
   } catch (error) {
     console.error(error)
     return res.status(500).json({ message: "Internal Server Error" })

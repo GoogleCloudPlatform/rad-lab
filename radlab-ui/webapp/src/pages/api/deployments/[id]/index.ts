@@ -10,6 +10,7 @@ import { withAuth } from "@/utils/middleware"
 import {
   AuthedNextApiHandler,
   DEPLOYMENT_ACTIONS,
+  DEPLOYMENT_STATUS,
   IDeployment,
   IPubSubMsg,
 } from "@/utils/types"
@@ -75,13 +76,12 @@ const deleteDeployment = async (
     return res.status(403).json({ message: "Forbidden" })
   }
 
-  const body = req.body
   const pubSubData: IPubSubMsg = {
     module: deployment.module,
     deploymentId: id,
     projectId: gcpProjectId,
     action: DEPLOYMENT_ACTIONS.DELETE,
-    user: body.deployedByEmail,
+    user: email,
     variables: {
       module_name: deployment.module,
       deployment_id: id,
@@ -129,23 +129,33 @@ const updateDeployment = async (
   }
 
   if (!canAccessDeployment(deployment, email, isAdmin)) {
-    return res.status(401).json({ message: "Unauthorized" })
+    return res.status(403).json({ message: "Forbidden" })
   }
 
   const body = req.body
-  if (!deployment) {
-    return res.status(400).json({ message: "Not found" })
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    !body.variables ||
+    typeof body.variables !== "object" ||
+    Array.isArray(body.variables)
+  ) {
+    return res.status(400).json({ message: "Invalid update payload" })
   }
 
-  const { billingId, variables } = await mergeVariables(body)
+  const { billingId, variables } = await mergeVariables({
+    ...body,
+    module: deployment.module,
+    deployedByEmail: deployment.deployedByEmail,
+  })
 
-  body.variables = variables
   const pubSubData: IPubSubMsg = {
     module: deployment.module,
     deploymentId: deployment.deploymentId,
     projectId: gcpProjectId,
     action: DEPLOYMENT_ACTIONS.UPDATE,
-    user: body.deployedByEmail,
+    user: email,
     variables: {
       ...variables,
       billing_account_id: billingId,
@@ -160,7 +170,14 @@ const updateDeployment = async (
   } catch (error) {
     console.error(error)
   }
-  await updateByField("deployments", "deploymentId", id, body)
+
+  const updatePayload = {
+    module: deployment.module,
+    deployedByEmail: deployment.deployedByEmail,
+    variables,
+    status: DEPLOYMENT_STATUS.QUEUED,
+  }
+  await updateByField("deployments", "deploymentId", id, updatePayload)
   const deployments = await getDocsByField("deployments", "deploymentId", id)
 
   const [upDatedDeployment] = deployments
@@ -169,7 +186,7 @@ const updateDeployment = async (
     upDatedDeployment,
   )
 
-  res.status(200).json({ deployments })
+  return res.status(200).json({ deployments })
 }
 
 const handler = async (req: AuthedNextApiHandler, res: NextApiResponse) => {
@@ -180,6 +197,7 @@ const handler = async (req: AuthedNextApiHandler, res: NextApiResponse) => {
     if (req.method === "GET") return getDeployment(req, res, id)
     if (req.method === "PUT") return updateDeployment(req, res, id)
     if (req.method === "DELETE") return deleteDeployment(req, res, id)
+    return res.status(405).json({ message: "Method Not Allowed" })
   } catch (error) {
     console.error(error)
     return res.status(500).json({ message: "Internal Server Error" })

@@ -1,4 +1,5 @@
 import {
+  canAccessDeployment,
   getDocsByField,
   updateBuildStatus,
   updateByField,
@@ -14,10 +15,16 @@ import {
 import { NextApiResponse } from "next"
 
 const getDeploymentStatus = async (
-  _req: AuthedNextApiHandler,
+  req: AuthedNextApiHandler,
   res: NextApiResponse,
   id: string,
 ) => {
+  const { isAdmin, email } = req.user
+
+  if (!email) {
+    return res.status(401).json({ message: "Unauthorized" })
+  }
+
   // @ts-ignore
   const [deployment] = (await getDocsByField(
     "deployments",
@@ -25,7 +32,15 @@ const getDeploymentStatus = async (
     id,
   )) as IDeployment[]
 
-  if (!deployment || !deployment.builds?.length) {
+  if (!deployment) {
+    return res.status(400).json({ message: "Not found" })
+  }
+
+  if (!canAccessDeployment(deployment, email, isAdmin)) {
+    return res.status(403).json({ message: "Forbidden" })
+  }
+
+  if (!deployment.builds?.length) {
     return res.status(400).json({ message: "Not found" })
   }
 
@@ -74,6 +89,7 @@ const handler = async (req: AuthedNextApiHandler, res: NextApiResponse) => {
 
   try {
     if (req.method === "GET") return getDeploymentStatus(req, res, id)
+    return res.status(405).json({ message: "Method Not Allowed" })
   } catch (error) {
     console.error(error)
     return res.status(500).json({ message: "Internal Server Error" })

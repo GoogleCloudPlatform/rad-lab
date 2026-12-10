@@ -1,4 +1,4 @@
-import { getDocsByField } from "@/utils/Api_SeverSideCon"
+import { canAccessDeployment, getDocsByField } from "@/utils/Api_SeverSideCon"
 import { envOrFail } from "@/utils/env"
 import { withAuth } from "@/utils/middleware"
 import { AuthedNextApiHandler, IDeployment, TF_OUTPUT } from "@/utils/types"
@@ -13,10 +13,16 @@ const MODULE_DEPLOYMENT_BUCKET_NAME = envOrFail(
 )
 
 const getOutputs = async (
-  _req: AuthedNextApiHandler,
+  req: AuthedNextApiHandler,
   res: NextApiResponse,
   id: string,
 ) => {
+  const { isAdmin, email } = req.user
+
+  if (!email) {
+    return res.status(401).json({ message: "Unauthorized" })
+  }
+
   const [deployment] = (await getDocsByField(
     "deployments",
     "deploymentId",
@@ -25,6 +31,10 @@ const getOutputs = async (
 
   if (!deployment) {
     return res.status(400).json({ message: "Not found" })
+  }
+
+  if (!canAccessDeployment(deployment, email, isAdmin)) {
+    return res.status(403).json({ message: "Forbidden" })
   }
 
   const fileName = `deployments/${deployment.module}_${deployment.deploymentId}/output/output.json`
@@ -49,6 +59,7 @@ const handler = async (req: AuthedNextApiHandler, res: NextApiResponse) => {
 
   try {
     if (req.method === "GET") return getOutputs(req, res, id)
+    return res.status(405).json({ message: "Method Not Allowed" })
   } catch (error) {
     console.error(error)
     return res.status(500).json({ message: "Internal Server Error" })

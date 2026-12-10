@@ -75,7 +75,7 @@ export const withAuth = (handler: CustomNextApiHandler) => {
 
       const user = await decodeToken(userToken)
 
-      if (!user?.email) {
+      if (!user?.email || user.email_verified !== true) {
         return res.status(401).json({
           message: "Unauthorized",
         })

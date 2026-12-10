@@ -19,12 +19,45 @@ const serviceAccountEmail = envOrFail(
   process.env.NEXT_PUBLIC_GCP_SERVICE_ACCOUNT_EMAIL,
 )
 
+const ADMIN_ONLY_SETTING_VARIABLES = [
+  "billing_account_id",
+  "organization_id",
+  "folder_id",
+  "mail_server_email",
+  "mail_server_password",
+] as const
+
 const getSettings = async (
-  _req: AuthedNextApiHandler,
+  req: AuthedNextApiHandler,
   res: NextApiResponse,
 ) => {
+  const { isAdmin, email } = req.user
+
+  if (!email) {
+    return res.status(401).json({ message: "Unauthorized" })
+  }
+
   const settings = await getDocsByField("settings", "projectId", gcpProjectId)
-  return res.status(200).json({ settings: settings[0] ?? null })
+  const doc = settings[0] ?? null
+
+  if (!doc || isAdmin) {
+    return res.status(200).json({ settings: doc })
+  }
+
+  const safeVariables =
+    doc.variables && typeof doc.variables === "object"
+      ? { ...doc.variables }
+      : {}
+  for (const key of ADMIN_ONLY_SETTING_VARIABLES) {
+    delete safeVariables[key]
+  }
+
+  return res.status(200).json({
+    settings: {
+      ...doc,
+      variables: safeVariables,
+    },
+  })
 }
 
 const createSettings = async (
@@ -68,6 +101,7 @@ const handler = async (req: AuthedNextApiHandler, res: NextApiResponse) => {
   try {
     if (req.method === "GET") return getSettings(req, res)
     if (req.method === "POST") return createSettings(req, res)
+    return res.status(405).json({ message: "Method Not Allowed" })
   } catch (error) {
     console.error(error)
     return res.status(500).json({ message: "Internal Server Error" })

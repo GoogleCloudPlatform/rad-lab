@@ -30,34 +30,64 @@ const createDeployment = async (
   req: AuthedNextApiHandler,
   res: NextApiResponse,
 ) => {
-  const body = req.body
-  const uuid = uuidv4()
-  body.deploymentId = uuid.split("-")[0]?.substring(0, 4)
-  const moduleName = body.module.replace(/_/g, "-")
-  body.projectId = body.variables.project_id_prefix
-    ? `${body.variables.project_id_prefix}-${body.deploymentId}`
-    : `radlab-${moduleName}-${body.deploymentId}`
-  const { billingId, variables } = await mergeVariables(body)
+  const { email } = req.user
 
-  body.variables = variables
-  body.builds = []
+  if (!email) {
+    return res.status(401).json({ message: "Unauthorized" })
+  }
+
+  const body = req.body
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    typeof body.module !== "string" ||
+    !body.module.trim() ||
+    !body.variables ||
+    typeof body.variables !== "object" ||
+    Array.isArray(body.variables)
+  ) {
+    return res.status(400).json({ message: "Invalid deployment payload" })
+  }
+
+  const uuid = uuidv4()
+  const deploymentId = uuid.split("-")[0]?.substring(0, 4) ?? ""
+  const moduleName = body.module.replace(/_/g, "-")
+  const projectId = body.variables.project_id_prefix
+    ? `${body.variables.project_id_prefix}-${deploymentId}`
+    : `radlab-${moduleName}-${deploymentId}`
+  const { billingId, variables } = await mergeVariables({
+    ...body,
+    module: body.module,
+    deployedByEmail: email,
+  })
+
+  const newDeployment = {
+    module: body.module,
+    deploymentId,
+    projectId,
+    deployedByEmail: email,
+    status: DEPLOYMENT_STATUS.QUEUED,
+    variables,
+    builds: [],
+  }
 
   // @ts-ignore
-  const response: IDeployment = await saveDocument("deployments", body)
+  const response: IDeployment = await saveDocument("deployments", newDeployment)
   if (!response) {
     return res.status(500).json({ message: "Internal Server Error" })
   }
 
   const pubSubData: IPubSubMsg = {
     module: response.module,
-    deploymentId: body.deploymentId,
+    deploymentId,
     projectId: gcpProjectId,
     action: DEPLOYMENT_ACTIONS.CREATE,
-    user: body.deployedByEmail,
+    user: email,
     variables: {
       ...variables,
       billing_account_id: billingId,
-      deployment_id: body.deploymentId,
+      deployment_id: deploymentId,
     },
   }
 
@@ -88,8 +118,11 @@ const getDeployments = async (
   }
 
   const deployments = (await getAllDocuments("deployments")) as IDeployment[]
-  const possiblyStaleDeployments = deployments
-    .filter((deployment) => {
+  const accessibleDeployments = deployments.filter((deployment) =>
+    canAccessDeployment(deployment, email, isAdmin),
+  )
+  const possiblyStaleDeployments = accessibleDeployments.filter(
+    (deployment) => {
       return (
         deployment.status &&
         deployment.builds?.length &&
@@ -99,11 +132,11 @@ const getDeployments = async (
           DEPLOYMENT_STATUS.PENDING,
         ].includes(deployment.status)
       )
-    })
-    .filter((deployment) => canAccessDeployment(deployment, email, isAdmin))
+    },
+  )
 
   if (!possiblyStaleDeployments.length) {
-    return res.status(200).json({ deployments })
+    return res.status(200).json({ deployments: accessibleDeployments })
   }
 
   const getBuilds: Promise<any>[] = []
@@ -173,14 +206,27 @@ const deleteDeployment = async (
   req: AuthedNextApiHandler,
   res: NextApiResponse,
 ) => {
-  const body = req.body
-  const deploymentIds = body.deploymentIds as string[] | undefined
+  const { isAdmin, email } = req.user
 
-  if (!deploymentIds || !deploymentIds.length) {
+  if (!email) {
+    return res.status(401).json({ message: "Unauthorized" })
+  }
+
+  const rawIds: unknown = req.body?.deploymentIds
+  if (
+    !Array.isArray(rawIds) ||
+    rawIds.length === 0 ||
+    !(rawIds as unknown[]).every(
+      (id): id is string => typeof id === "string" && id.trim().length > 0,
+    )
+  ) {
     return res.status(400).send("Missing deploymentIds from body")
   }
 
-  deploymentIds.forEach(async (deploymentId) => {
+  const deploymentIds = Array.from(new Set(rawIds))
+  const deployments: IDeployment[] = []
+
+  for (const deploymentId of deploymentIds) {
     // @ts-ignore
     const [deployment] = (await getDocsByField(
       "deployments",
@@ -192,12 +238,21 @@ const deleteDeployment = async (
       return res.status(400).json({ message: "Not found" })
     }
 
+    if (!canAccessDeployment(deployment, email, isAdmin)) {
+      return res.status(403).json({ message: "Forbidden" })
+    }
+
+    deployments.push(deployment)
+  }
+
+  for (const deployment of deployments) {
+    const { deploymentId } = deployment
     const pubSubData: IPubSubMsg = {
       module: deployment.module,
       deploymentId,
       projectId: gcpProjectId,
       action: DEPLOYMENT_ACTIONS.DELETE,
-      user: body.deployedByEmail,
+      user: email,
       variables: {
         module_name: deployment.module,
         deployment_id: deploymentId,
@@ -217,7 +272,7 @@ const deleteDeployment = async (
       "RAD Lab Module has been deleted for you!",
       deployment,
     )
-  })
+  }
 
   return res.status(200).json({
     deploymentIds,
@@ -234,6 +289,7 @@ const handler = async (req: AuthedNextApiHandler, res: NextApiResponse) => {
     if (req.method === "GET") return getDeployments(req, res)
     if (req.method === "POST") return createDeployment(req, res)
     if (req.method === "DELETE") return deleteDeployment(req, res)
+    return res.status(405).json({ message: "Method Not Allowed" })
   } catch (error) {
     console.error(error)
     return res.status(500).json({ message: "Internal Server Error" })

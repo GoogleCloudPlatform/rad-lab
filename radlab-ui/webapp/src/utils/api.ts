@@ -183,11 +183,19 @@ export const getGitHubModules = async (token: string) => {
   }
 }
 
+const SAFE_MODULE_NAME_RE = /^[a-zA-Z0-9_-]+$/
+
+export const isValidModuleName = (moduleName: string): boolean =>
+  SAFE_MODULE_NAME_RE.test(moduleName)
+
 export const getGitHubVariables = async (moduleName: string, token: string) => {
+  if (!isValidModuleName(moduleName)) {
+    throw new Error("Invalid module name")
+  }
   try {
     const result = await axios({
       method: "GET",
-      url: `${NEXT_PUBLIC_GIT_API_URL}/contents/modules/${moduleName}/variables.tf?ref=${NEXT_PUBLIC_GIT_BRANCH}`,
+      url: `${NEXT_PUBLIC_GIT_API_URL}/contents/modules/${encodeURIComponent(moduleName)}/variables.tf?ref=${encodeURIComponent(NEXT_PUBLIC_GIT_BRANCH)}`,
       headers: {
         Authorization: `Bearer ${token}`,
       },

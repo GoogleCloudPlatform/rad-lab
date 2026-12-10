@@ -53,14 +53,23 @@ export const updateByField = async (
   body: Record<string, any>,
 ) => {
   const docs = await getDocsByField(collection, field, value)
-  body.createdAt = docs.createdAt
-  return docs.forEach((doc: any) => {
-    body.createdAt = doc.createdAt
-    body.projectId = doc.projectId
-    body.deploymentId = doc.deploymentId
-    body.builds = doc.builds
-    saveDocument(collection, { ...doc, ...body }, doc.id)
-  })
+  return Promise.all(
+    docs.map((doc: any) => {
+      const immutableFields: Record<string, any> = {}
+      if (doc.createdAt !== undefined) immutableFields.createdAt = doc.createdAt
+      if (doc.projectId !== undefined) immutableFields.projectId = doc.projectId
+      if (doc.deploymentId !== undefined)
+        immutableFields.deploymentId = doc.deploymentId
+      if (doc.deployedByEmail !== undefined)
+        immutableFields.deployedByEmail = doc.deployedByEmail
+      if (doc.builds !== undefined) immutableFields.builds = doc.builds
+      return saveDocument(
+        collection,
+        { ...doc, ...body, ...immutableFields },
+        doc.id,
+      )
+    }),
+  )
 }
 
 export const deleteDocByFieldValue = async (
